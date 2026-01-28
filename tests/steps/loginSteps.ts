@@ -1,5 +1,4 @@
 import { Given, When, Then } from '@cucumber/cucumber';
-import { Page } from 'playwright';
 import { clickWithHealing } from '../utils/helpers.ts';
 
 Given('the user navigates to the login page at {string}', async function (this: any, url: string) {
@@ -8,7 +7,7 @@ Given('the user navigates to the login page at {string}', async function (this: 
 
 When('the user clicks the login button with text {string}', async function (this: any, buttonText: string) {
   // Assert the button text first
-  const button = this.page.locator('#loginBtn');
+  const button = this.page.locator('#login');
   await button.waitFor({ state: 'visible' });
   const actualText = await button.textContent().then((text: string) => text?.trim());
   if (actualText !== buttonText) {
@@ -32,7 +31,8 @@ When('the user enters email {string} and password {string}', async function (thi
     'input[type="email"]',
     'input[name="email"]'
   ];
-  await this.page.fill(emailInputSelectors[0], email); // Using primary selector
+  const emailInput = this.page.locator(emailInputSelectors[0]).or(this.page.locator(emailInputSelectors[1])).or(this.page.locator(emailInputSelectors[2])).first();
+  await emailInput.fill(email);
 
   // Enter password
   const passwordInputSelectors = [
