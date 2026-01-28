@@ -7,7 +7,7 @@ Given('the user navigates to the login page at {string}', async function (this: 
 
 When('the user clicks the login button with text {string}', async function (this: any, buttonText: string) {
   // Assert the button text first
-  const button = this.page.locator('#login');
+  const button = this.page.locator('#loginBtn');
   await button.waitFor({ state: 'visible' });
   const actualText = await button.textContent().then((text: string) => text?.trim());
   if (actualText !== buttonText) {
@@ -36,11 +36,11 @@ When('the user enters email {string} and password {string}', {timeout: 60000}, a
 
   // Enter password
   const passwordInputSelectors = [
-    '#password',
+    '#userPassword',
     //'input[type="password"]',
     //'input[name="password"]'
   ];
-  const passwordInputFound = await findElement(this.page, 'temp/passwordInput.jpg', passwordInputSelectors, 'Wpisz hasło');
+  const passwordInputFound = await findElement(this.page, 'temp/passwordInput.jpg', passwordInputSelectors, 'password');
   
   if (!passwordInputFound) {
     throw new Error('Password input field not found using any locator or AI-based method.');

@@ -1,72 +1,100 @@
-import { promises as fs } from 'fs';
-import dotenv from 'dotenv';
-dotenv.config();
+import { spawn } from 'child_process';
+import path from 'path';
+
 // ---------------------------------------------------------------------------
-// Interfaces
+// Interfaces (matching Python script output format)
 // ---------------------------------------------------------------------------
 
-interface HFBox {
-  xmin: number;
-  ymin: number;
-  xmax: number;
-  ymax: number;
-}
-
-interface HFDetection {
-  score: number;
+interface PythonDetection {
   label: string;
-  box: HFBox;
+  confidence: number;
+  bbox: [number, number, number, number]; // [xmin, ymin, xmax, ymax]
+}
+
+interface PythonError {
+  error: string;
 }
 
 // ---------------------------------------------------------------------------
-// Environment configuration – validated at module initialization
+// Configuration
 // ---------------------------------------------------------------------------
 
-const HF_API_TOKEN = process.env.HUGGINGFACE_API_TOKEN;
-const HF_MODEL_ID = process.env.HUGGINGFACE_MODEL_ID;
-
-if (!HF_API_TOKEN) {
-  throw new Error(
-    '[aiLocator] Missing required environment variable HUGGINGFACE_API_TOKEN. ' +
-      'Set it to your Hugging Face API token before importing this module.',
-  );
-}
-
-if (!HF_MODEL_ID) {
-  throw new Error(
-    '[aiLocator] Missing required environment variable HUGGINGFACE_MODEL_ID. ' +
-      'Set it to an object-detection model ID (e.g. "facebook/detr-resnet-50").',
-  );
-}
+const PYTHON_SCRIPT = path.resolve(__dirname, '../../ai_locator.py');
+const PYTHON_CMD = process.env.PYTHON_CMD ?? '/home/baranek/playwright-yolo/.venv/bin/python';
 
 // ---------------------------------------------------------------------------
 // Runtime type guards
 // ---------------------------------------------------------------------------
 
-function isHFBox(value: unknown): value is HFBox {
+function isPythonDetection(value: unknown): value is PythonDetection {
   if (typeof value !== 'object' || value === null) return false;
   const obj = value as Record<string, unknown>;
   return (
-    typeof obj.xmin === 'number' &&
-    typeof obj.ymin === 'number' &&
-    typeof obj.xmax === 'number' &&
-    typeof obj.ymax === 'number'
-  );
-}
-
-function isHFDetection(value: unknown): value is HFDetection {
-  if (typeof value !== 'object' || value === null) return false;
-  const obj = value as Record<string, unknown>;
-  return (
-    typeof obj.score === 'number' &&
     typeof obj.label === 'string' &&
-    isHFBox(obj.box)
+    typeof obj.confidence === 'number' &&
+    Array.isArray(obj.bbox) &&
+    obj.bbox.length === 4 &&
+    obj.bbox.every((v) => typeof v === 'number')
   );
 }
 
-function parseDetections(json: unknown): HFDetection[] {
+function isPythonError(value: unknown): value is PythonError {
+  if (typeof value !== 'object' || value === null) return false;
+  const obj = value as Record<string, unknown>;
+  return typeof obj.error === 'string';
+}
+
+function parseDetections(json: unknown): PythonDetection[] {
   if (!Array.isArray(json)) return [];
-  return json.filter(isHFDetection);
+  return json.filter(isPythonDetection);
+}
+
+// ---------------------------------------------------------------------------
+// Spawn Python process
+// ---------------------------------------------------------------------------
+
+function runPythonDetector(screenshotPath: string): Promise<PythonDetection[]> {
+  return new Promise((resolve, reject) => {
+    const proc = spawn(PYTHON_CMD, [PYTHON_SCRIPT, screenshotPath], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    let stdout = '';
+    let stderr = '';
+
+    proc.stdout.on('data', (data: Buffer) => {
+      stdout += data.toString();
+    });
+
+    proc.stderr.on('data', (data: Buffer) => {
+      stderr += data.toString();
+    });
+
+    proc.on('close', (code) => {
+      if (code !== 0) {
+        reject(new Error(`Python process exited with code ${code}: ${stderr}`));
+        return;
+      }
+
+      try {
+        const json: unknown = JSON.parse(stdout.trim());
+
+        if (isPythonError(json)) {
+          reject(new Error(`Python script error: ${json.error}`));
+          return;
+        }
+
+        const detections = parseDetections(json);
+        resolve(detections);
+      } catch (parseError) {
+        reject(new Error(`Failed to parse Python output: ${stdout}`));
+      }
+    });
+
+    proc.on('error', (err) => {
+      reject(new Error(`Failed to spawn Python process: ${err.message}`));
+    });
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -74,11 +102,11 @@ function parseDetections(json: unknown): HFDetection[] {
 // ---------------------------------------------------------------------------
 
 /**
- * Send a screenshot to a Hugging Face object-detection model and return the
+ * Run a local YOLO model via Python to detect UI elements and return the
  * center coordinates of the best-matching bounding box for `elementLabel`.
  *
  * Returns `null` when the element cannot be located (no match, low score, or
- * API error) so that the caller can fall back gracefully.
+ * detection error) so that the caller can fall back gracefully.
  */
 export async function findElementUsingML(
   screenshotPath: string,
@@ -86,39 +114,14 @@ export async function findElementUsingML(
 ): Promise<{ x: number; y: number } | null> {
   try {
     console.log(
-      `[aiLocator] Sending request to model "${HF_MODEL_ID}" with screenshot: ${screenshotPath}`,
+      `[aiLocator] Running Python detector on screenshot: ${screenshotPath}`,
     );
 
-    // 1. Load image bytes
-    const imageBytes = await fs.readFile(screenshotPath);
+    const detections = await runPythonDetector(screenshotPath);
+    console.log(`[aiLocator] Got ${detections.length} detections`);
+    console.log(`[aiLocator] Detections: ${JSON.stringify(detections, null, 2)}`);
 
-    // 2. Call Hugging Face Inference API
-    const response = await fetch(
-      `https://router.huggingface.co/hf-inference/models/${HF_MODEL_ID}`,
-      {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${HF_API_TOKEN}`,
-          'Content-Type': 'image/png',
-        },
-        body: imageBytes,
-      },
-    );
-
-    if (!response.ok) {
-      const text = await response.text();
-      console.error(
-        `[aiLocator] Hugging Face API returned ${response.status}: ${text}`,
-      );
-      return null;
-    }
-
-    // 3. Parse and validate response
-    const json: unknown = await response.json();
-    console.log('[aiLocator] Hugging Face response:', json);
-    const detections = parseDetections(json);
-
-    // 4. Filter by label (case-insensitive, substring match in either direction)
+    // Filter by label (case-insensitive, substring match in either direction)
     const labelLower = elementLabel.toLowerCase();
     const labelMatches = detections.filter((d) => {
       const dLabelLower = d.label.toLowerCase();
@@ -133,12 +136,12 @@ export async function findElementUsingML(
       return null;
     }
 
-    // 5. Apply score threshold and pick the best box
-    const minScore = parseFloat(process.env.HF_MIN_SCORE ?? '0.5') || 0.5;
+    // Apply confidence threshold and pick the best box
+    const minScore = parseFloat(process.env.AI_MIN_CONFIDENCE ?? '0.5') || 0.5;
 
     const aboveThreshold = labelMatches
-      .filter((d) => d.score >= minScore)
-      .sort((a, b) => b.score - a.score);
+      .filter((d) => d.confidence >= minScore)
+      .sort((a, b) => b.confidence - a.confidence);
 
     if (aboveThreshold.length === 0) {
       console.log(
@@ -149,20 +152,20 @@ export async function findElementUsingML(
     }
 
     const best = aboveThreshold[0];
-    const { box } = best;
+    const [xmin, ymin, xmax, ymax] = best.bbox;
 
-    const centerX = box.xmin + (box.xmax - box.xmin) / 2;
-    const centerY = box.ymin + (box.ymax - box.ymin) / 2;
+    const centerX = xmin + (xmax - xmin) / 2;
+    const centerY = ymin + (ymax - ymin) / 2;
 
     console.log(
-      `[aiLocator] Selected: label="${best.label}", score=${best.score.toFixed(3)}, ` +
-        `box=[${box.xmin}, ${box.ymin}, ${box.xmax}, ${box.ymax}], ` +
+      `[aiLocator] Selected: label="${best.label}", confidence=${best.confidence.toFixed(3)}, ` +
+        `bbox=[${xmin}, ${ymin}, ${xmax}, ${ymax}], ` +
         `center=(${centerX}, ${centerY})`,
     );
 
     return { x: centerX, y: centerY };
   } catch (error) {
-    console.error('[aiLocator] Hugging Face call failed', error);
+    console.error('[aiLocator] Detection failed', error);
     return null;
   }
 }
@@ -173,7 +176,7 @@ export async function findElementUsingML(
 
 if (require.main === module) {
   const testScreenshot = process.argv[2];
-  const testLabel = process.argv[3] ?? 'Add to Cart';
+  const testLabel = process.argv[3] ?? 'button';
 
   if (!testScreenshot) {
     console.error('Usage: ts-node aiLocator.ts <screenshot-path> [label]');
