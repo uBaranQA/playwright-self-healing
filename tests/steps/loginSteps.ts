@@ -1,5 +1,5 @@
 import { Given, When, Then } from '@cucumber/cucumber';
-import { clickWithHealing } from '../utils/helpers.ts';
+import { clickWithHealing, findElement } from '../utils/helpers.ts';
 
 Given('the user navigates to the login page at {string}', async function (this: any, url: string) {
   await this.page.goto(url);
@@ -24,7 +24,7 @@ When('the user clicks the login button with text {string}', async function (this
   await clickWithHealing(this.page, loginButtonSelectors);
 });
 
-When('the user enters email {string} and password {string}', async function (this: any, email: string, password: string) {
+When('the user enters email {string} and password {string}', {timeout: 60000}, async function (this: any, email: string, password: string) {
   // Enter email
   const emailInputSelectors = [
     '#email',
@@ -37,10 +37,22 @@ When('the user enters email {string} and password {string}', async function (thi
   // Enter password
   const passwordInputSelectors = [
     '#password',
-    'input[type="password"]',
-    'input[name="password"]'
+    //'input[type="password"]',
+    //'input[name="password"]'
   ];
-  await this.page.fill(passwordInputSelectors[0], password);
+  const passwordInputFound = await findElement(this.page, 'temp/passwordInput.jpg', passwordInputSelectors, 'Wpisz hasło');
+  
+  if (!passwordInputFound) {
+    throw new Error('Password input field not found using any locator or AI-based method.');
+  }
+  if (passwordInputFound.usedAI) {
+    const coords = passwordInputFound.element as { x: number; y: number };
+    await this.page.mouse.click(coords.x, coords.y);
+    await this.page.keyboard.type(password);
+  } else {
+    const passwordInput = passwordInputFound.element as import('playwright').ElementHandle;
+    await passwordInput.fill(password);
+  }
 });
 
 When('the user clicks the submit button', async function (this: any) {
