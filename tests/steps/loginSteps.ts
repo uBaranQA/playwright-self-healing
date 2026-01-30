@@ -40,7 +40,9 @@ When('the user enters email {string} and password {string}', async function (thi
     'input[type="password"]',
     'input[name="password"]'
   ];
-  await this.page.fill(passwordInputSelectors[0], password);
+  await clickWithHealing(this.page, passwordInputSelectors);
+  const passwordInput = this.page.locator(passwordInputSelectors[0]).or(this.page.locator(passwordInputSelectors[1])).or(this.page.locator(passwordInputSelectors[2])).first();
+  await passwordInput.fill(password);
 });
 
 When('the user clicks the submit button', async function (this: any) {
@@ -62,9 +64,10 @@ Then('the user should be logged in and see their email {string}', async function
     `text=${expectedEmail}`
   ];
 
-  await this.page.waitForSelector(loggedInUserSelectors[0], { timeout: 10000 });
+  const loggedInUser = this.page.locator(loggedInUserSelectors[0]).or(this.page.locator(loggedInUserSelectors[1])).or(this.page.locator(loggedInUserSelectors[2])).first();
+  await loggedInUser.waitFor({ timeout: 10000 });
 
-  const actualEmail = await this.page.textContent(loggedInUserSelectors[0]);
+  const actualEmail = await loggedInUser.textContent();
   if (actualEmail !== expectedEmail) {
     throw new Error(`Expected logged in email "${expectedEmail}", but got "${actualEmail}"`);
   }
