@@ -18,10 +18,10 @@ When('the user clicks the login button with text {string}', async function (this
 
 When('the user enters email {string} and password {string}', async function (this: any, email: string, password: string) {
   // Enter email
-  await this.page.fill('#email', email);
+  await this.page.fill('#userEmail', email);
 
   // Enter password
-  await this.page.fill('#password', password);
+  await this.page.fill('#userPassword', password);
 });
 
 When('the user clicks the submit button', async function (this: any) {
@@ -30,9 +30,9 @@ When('the user clicks the submit button', async function (this: any) {
 
 Then('the user should be logged in and see their email {string}', async function (this: any, expectedEmail: string) {
   // Wait for the logged in user element
-  await this.page.waitForSelector('#loggedInUser', { timeout: 10000 });
+  await this.page.waitForSelector('#loggedInInfo', { timeout: 10000 });
 
-  const actualEmail = await this.page.textContent('#loggedInUser');
+  const actualEmail = await this.page.textContent('#loggedInInfo');
   if (actualEmail !== expectedEmail) {
     throw new Error(`Expected logged in email "${expectedEmail}", but got "${actualEmail}"`);
   }
